@@ -1,0 +1,25 @@
+Add these to the app you want liquid glass in. These exact versions built fine with
+Android Gradle Plugin 9.1, Kotlin 2.4.0, compileSdk 36.
+
+1) Root build.gradle  ->  buildscript { dependencies { ... } }
+       classpath 'org.jetbrains.kotlin:compose-compiler-gradle-plugin:2.4.0'
+   (keep your existing kotlin-gradle-plugin line; use the same Kotlin version for both)
+
+2) app/build.gradle  ->  plugins { ... }
+       id 'org.jetbrains.kotlin.plugin.compose'
+
+3) app/build.gradle  ->  dependencies { ... }
+       implementation 'io.github.kyant0:backdrop:1.0.6'
+       implementation 'androidx.compose.ui:ui:1.10.0'
+       implementation 'androidx.compose.foundation:foundation:1.10.0'
+       implementation 'androidx.compose.runtime:runtime:1.10.0'
+       implementation 'androidx.compose.animation:animation:1.10.0'
+       implementation 'androidx.appcompat:appcompat:1.7.1'          // only if you do not have it
+       implementation 'com.google.android.material:material:1.13.0' // only for the View theme helpers
+
+4) gradle.properties (Compose needs more memory)
+       org.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g
+
+DO NOT use backdrop 2.x or Compose 1.12 unless you raise compileSdk to 37 and update AGP:
+they need Android API 37 and the build stops with "checkDebugAarMetadata".
+minSdk 23 or higher is fine. The lens bending needs Android 13+, older phones get blur only.

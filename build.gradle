@@ -1,0 +1,9 @@
+// Versions follow docs/kit_original/GRADLE_SETUP.txt (AGP 9.1, Kotlin 2.4.0, compileSdk 36, backdrop 1.0.6, Compose 1.10.0).
+buildscript {
+    repositories { google(); mavenCentral() }
+    dependencies {
+        classpath 'com.android.tools.build:gradle:9.1.0'
+        classpath 'org.jetbrains.kotlin:kotlin-gradle-plugin:2.4.0'
+        classpath 'org.jetbrains.kotlin:compose-compiler-gradle-plugin:2.4.0'
+    }
+}

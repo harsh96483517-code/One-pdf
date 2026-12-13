@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Glass pill for plain Views (bars, buttons, search fields). Use as android:background. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape>
+            <corners android:radius="100dp" />
+            <solid android:color="@color/glass_fill" />
+        </shape>
+    </item>
+    <item>
+        <shape>
+            <corners android:radius="100dp" />
+            <gradient android:angle="270" android:centerColor="#14FFFFFF" android:endColor="#00FFFFFF" android:startColor="#66FFFFFF" android:type="linear" />
+        </shape>
+    </item>
+    <item android:bottom="1dp" android:left="1dp" android:right="1dp" android:top="1dp">
+        <shape>
+            <corners android:radius="100dp" />
+            <stroke android:width="1dp" android:color="#33FFFFFF" />
+        </shape>
+    </item>
+    <item>
+        <shape>
+            <corners android:radius="100dp" />
+            <stroke android:width="1dp" android:color="@color/glass_rim" />
+        </shape>
+    </item>
+</layer-list>
