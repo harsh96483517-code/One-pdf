@@ -255,32 +255,32 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun reverse(doc: PdfDoc) = launchOp("Reversing pages...", { reverse(doc) }) {
+    fun reverse(doc: PdfDoc): Unit = launchOp("Reversing pages...", { reverse(doc) }) {
         OpOutcome("Saved reversed copy to Downloads/H PDF", listOf(processor.reverse(Uri.parse(doc.uri), doc.name)))
     }
 
-    fun extract(doc: PdfDoc, pages: List<Int>) = launchOp("Extracting pages...", { extract(doc, pages) }) {
+    fun extract(doc: PdfDoc, pages: List<Int>): Unit = launchOp("Extracting pages...", { extract(doc, pages) }) {
         OpOutcome("Extracted ${pages.size} pages to Downloads/H PDF", listOf(processor.extractPages(Uri.parse(doc.uri), doc.name, pages)))
     }
 
-    fun deletePages(doc: PdfDoc, pages: List<Int>) = launchOp("Deleting pages...", { deletePages(doc, pages) }) {
+    fun deletePages(doc: PdfDoc, pages: List<Int>): Unit = launchOp("Deleting pages...", { deletePages(doc, pages) }) {
         OpOutcome("Saved copy without ${pages.size} pages to Downloads/H PDF", listOf(processor.deletePages(Uri.parse(doc.uri), doc.name, pages)))
     }
 
-    fun protect(doc: PdfDoc, password: String) = launchOp("Protecting PDF...", { protect(doc, password) }) {
+    fun protect(doc: PdfDoc, password: String): Unit = launchOp("Protecting PDF...", { protect(doc, password) }) {
         OpOutcome("Saved protected copy to Downloads/H PDF", listOf(processor.protect(Uri.parse(doc.uri), doc.name, password)))
     }
 
-    fun merge(docs: List<PdfDoc>) = launchOp("Merging PDFs...", { merge(docs) }) {
+    fun merge(docs: List<PdfDoc>): Unit = launchOp("Merging PDFs...", { merge(docs) }) {
         OpOutcome("Merged ${docs.size} PDFs into Downloads/H PDF", listOf(processor.merge(docs.map { Uri.parse(it.uri) })))
     }
 
-    fun exportPages(doc: PdfDoc, pages: List<Int>, png: Boolean) = launchOp("Exporting pages...", { exportPages(doc, pages, png) }) { progress ->
+    fun exportPages(doc: PdfDoc, pages: List<Int>, png: Boolean): Unit = launchOp("Exporting pages...", { exportPages(doc, pages, png) }) { progress ->
         val n = processor.exportPages(Uri.parse(doc.uri), doc.name, pages, png, progress)
         OpOutcome("Exported $n ${if (png) "PNG" else "JPEG"} images to Pictures/H PDF")
     }
 
-    fun imagesToPdf(images: List<Uri>) = launchOp("Creating PDF...", { imagesToPdf(images) }) { progress ->
+    fun imagesToPdf(images: List<Uri>): Unit = launchOp("Creating PDF...", { imagesToPdf(images) }) { progress ->
         OpOutcome("PDF created in Downloads/H PDF", listOf(processor.imagesToPdf(images, progress)))
     }
 }
