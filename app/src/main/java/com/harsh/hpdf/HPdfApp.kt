@@ -1,44 +1,34 @@
 package com.harsh.hpdf
 
 import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -48,39 +38,39 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.harsh.hpdf.data.PdfDoc
 import com.harsh.hpdf.data.PdfOp
 import com.harsh.hpdf.glass.ComposeBackdropHost
-import com.harsh.hpdf.glass.DrawableIcon
-import com.harsh.hpdf.glass.GlassCircleButton
-import com.harsh.hpdf.glass.GlassMenuEntry
-import com.harsh.hpdf.glass.GlassPopupMenu
 import com.harsh.hpdf.glass.rememberPlusTurn
 import com.harsh.hpdf.glass.rememberViewThemeColors
+import com.harsh.hpdf.pdf.PdfPrint
 import com.harsh.hpdf.ui.BottomGlassNavigation
 import com.harsh.hpdf.ui.BusyOverlay
 import com.harsh.hpdf.ui.DialogState
+import com.harsh.hpdf.ui.DockBottomGap
+import com.harsh.hpdf.ui.DockHeight
 import com.harsh.hpdf.ui.DocActions
 import com.harsh.hpdf.ui.FolderScreen
-import com.harsh.hpdf.ui.GlassPill
 import com.harsh.hpdf.ui.HColors
 import com.harsh.hpdf.ui.HPdfDialogs
 import com.harsh.hpdf.ui.LibraryScreen
 import com.harsh.hpdf.ui.LocalThumbs
 import com.harsh.hpdf.ui.PageSelectScreen
 import com.harsh.hpdf.ui.PdfViewerScreen
+import com.harsh.hpdf.ui.PlusSheet
 import com.harsh.hpdf.ui.SearchScreen
-import com.harsh.hpdf.ui.VIcon
+import com.harsh.hpdf.ui.SelectionBar
+import com.harsh.hpdf.ui.SheetItem
+import com.harsh.hpdf.ui.ToolDialog
+import com.harsh.hpdf.ui.ToolDialogs
+import com.harsh.hpdf.ui.ToolsSheet
 import com.harsh.hpdf.ui.libraryDocs
-import com.harsh.hpdf.ui.pressScale
 import com.harsh.hpdf.ui.recentDocs
+import java.io.File
 
 @Composable
 fun HPdfApp(vm: MainViewModel) {
@@ -89,8 +79,12 @@ fun HPdfApp(vm: MainViewModel) {
     val ctx = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
     val dialogs = remember { DialogState() }
-    var menuOpen by remember { mutableStateOf(false) }
+    var plusOpen by remember { mutableStateOf(false) }
+    var toolsOpen by remember { mutableStateOf(false) }
+    var toolsTarget by remember { mutableStateOf<PdfDoc?>(null) }
     var pendingOp by remember { mutableStateOf<PdfOp?>(null) }
+    var scanPages by remember { mutableStateOf(listOf<Uri>()) }
+    var scanTarget by remember { mutableStateOf<Uri?>(null) }
 
     LaunchedEffect(Unit) {
         vm.events.collect { ev ->
@@ -110,12 +104,28 @@ fun HPdfApp(vm: MainViewModel) {
             PdfOp.Reverse -> vm.reverse(doc)
             PdfOp.Protect -> dialogs.protect = doc
             PdfOp.Merge -> {}
-            else -> vm.openPageSelect(op, doc)
+            PdfOp.Extract, PdfOp.DeletePages, PdfOp.ExportPng, PdfOp.ExportJpeg -> vm.openPageSelect(op, doc)
+            PdfOp.Rotate -> dialogs.tool = ToolDialog.Rotate(doc)
+            PdfOp.Reorder -> dialogs.tool = ToolDialog.Reorder(doc)
+            PdfOp.Split -> dialogs.tool = ToolDialog.Split(doc)
+            PdfOp.Compress -> dialogs.tool = ToolDialog.Compress(doc)
+            PdfOp.Watermark -> dialogs.tool = ToolDialog.Watermark(doc)
+            PdfOp.PageNumbers -> dialogs.tool = ToolDialog.PageNumbers(doc)
+            PdfOp.Sign -> dialogs.tool = ToolDialog.Sign(doc)
+            PdfOp.Unlock -> vm.unlock(doc)
+            PdfOp.FillForm -> vm.loadForm(doc) { fields -> dialogs.tool = ToolDialog.Form(doc, fields) }
+            PdfOp.Duplicate -> vm.duplicate(doc)
+            PdfOp.Print -> runCatching { PdfPrint.print(ctx, Uri.parse(doc.uri), doc.name) }
+                .onFailure { vm.message("Could not start printing") }
         }
     }
 
-    val openPdfs = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        if (uris.isNotEmpty()) vm.registerDocuments(uris) { docs -> if (docs.size == 1) vm.openViewer(docs[0]) }
+    val pdfMime = arrayOf("application/pdf")
+    val openOne = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) vm.registerDocuments(listOf(uri)) { docs -> docs.firstOrNull()?.let { vm.openViewer(it) } }
+    }
+    val importMany = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) vm.registerDocuments(uris) { docs -> vm.message("Added ${docs.size} PDF${if (docs.size == 1) "" else "s"} to your library") }
     }
     val pickImages = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { uris ->
         if (uris.isNotEmpty()) vm.imagesToPdf(uris)
@@ -130,18 +140,33 @@ fun HPdfApp(vm: MainViewModel) {
         else if (uris.isNotEmpty()) vm.message("Pick at least two PDFs to merge")
     }
     val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri -> uri?.let { vm.addFolder(it) } }
+    val takePicture = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        val u = scanTarget
+        scanTarget = null
+        if (ok && u != null) scanPages = scanPages + u
+        if (scanPages.isNotEmpty()) dialogs.tool = ToolDialog.ScanPrompt(scanPages.size)
+    }
 
-    val pdfMime = arrayOf("application/pdf")
-    fun startOp(op: PdfOp) {
-        menuOpen = false
+    fun launchScan() {
+        try {
+            val dir = File(ctx.cacheDir, "scans").apply { mkdirs() }
+            val f = File(dir, "scan_${System.currentTimeMillis()}.jpg").apply { createNewFile() }
+            val u = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", f)
+            scanTarget = u
+            takePicture.launch(u)
+        } catch (e: Exception) {
+            vm.message("No camera app is available on this device")
+        }
+    }
+
+    fun startOp(op: PdfOp, target: PdfDoc? = null) {
+        toolsOpen = false
         val sel = state.selectedDocs()
-        if (op == PdfOp.Merge) {
-            if (sel.size >= 2) vm.merge(sel) else pickMerge.launch(pdfMime)
-        } else if (sel.size == 1) {
-            proceed(op, sel[0])
-        } else {
-            pendingOp = op
-            pickOne.launch(pdfMime)
+        when {
+            op == PdfOp.Merge -> if (sel.size >= 2) { vm.merge(sel); vm.clearSelection() } else pickMerge.launch(pdfMime)
+            target != null -> proceed(op, target)
+            sel.size == 1 -> proceed(op, sel[0])
+            else -> { pendingOp = op; pickOne.launch(pdfMime) }
         }
     }
 
@@ -155,31 +180,31 @@ fun HPdfApp(vm: MainViewModel) {
         onDelete = { dialogs.delete = listOf(it) },
         onInfo = { dialogs.info = it },
         onOp = { op, doc -> proceed(op, doc) },
+        onMove = { dialogs.tool = ToolDialog.Move(listOf(it)) },
+        onTools = { toolsTarget = it; toolsOpen = true },
     )
 
-    val menuEntries = listOf(
-        GlassMenuEntry("Open PDF", R.drawable.ic_folder_outline) { menuOpen = false; openPdfs.launch(pdfMime) },
-        GlassMenuEntry("Images to PDF", R.drawable.ic_image) {
-            menuOpen = false
+    val plusItems = listOf(
+        SheetItem(R.drawable.ic_book, "Open PDF", "Pick one PDF and read it now") { plusOpen = false; openOne.launch(pdfMime) },
+        SheetItem(R.drawable.ic_description, "Import multiple PDFs", "Add several PDFs to your library") { plusOpen = false; importMany.launch(pdfMime) },
+        SheetItem(R.drawable.ic_folder_outline, "Import folder", "Browse every PDF inside a storage folder") { plusOpen = false; pickFolder.launch(null) },
+        SheetItem(R.drawable.ic_create_new_folder, "Create folder", "Organise PDFs inside H PDF") { plusOpen = false; dialogs.tool = ToolDialog.NewFolder },
+        SheetItem(R.drawable.ic_scan, "Scan document", "Photograph pages and turn them into a PDF") { plusOpen = false; launchScan() },
+        SheetItem(R.drawable.ic_note, "Create PDF", "Write text and save it as a PDF") { plusOpen = false; dialogs.tool = ToolDialog.CreatePdf },
+        SheetItem(R.drawable.ic_image, "Import images", "Combine photos into one PDF") {
+            plusOpen = false
             pickImages.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
         },
-        GlassMenuEntry("Extract pages", R.drawable.ic_extract) { startOp(PdfOp.Extract) },
-        GlassMenuEntry("Delete pages", R.drawable.ic_delete) { startOp(PdfOp.DeletePages) },
-        GlassMenuEntry("Reverse page order", R.drawable.ic_swap_vert) { startOp(PdfOp.Reverse) },
-        GlassMenuEntry("Merge PDFs", R.drawable.ic_merge) { startOp(PdfOp.Merge) },
-        GlassMenuEntry("Protect with password", R.drawable.ic_lock) { startOp(PdfOp.Protect) },
-        GlassMenuEntry("Export pages as PNG", R.drawable.ic_image) { startOp(PdfOp.ExportPng) },
-        GlassMenuEntry("Export pages as JPEG", R.drawable.ic_image) { startOp(PdfOp.ExportJpeg) },
+        SheetItem(R.drawable.ic_tools, "PDF tools", "Merge, split, compress, sign and more") { plusOpen = false; toolsTarget = null; toolsOpen = true },
     )
 
-    BackHandler(enabled = menuOpen) { menuOpen = false }
-    BackHandler(enabled = !menuOpen && state.selected.isNotEmpty() && state.overlay == null) { vm.clearSelection() }
-    BackHandler(enabled = !menuOpen && state.selected.isEmpty() && state.overlay == null && state.openFolder != null) { vm.openFolder(null) }
+    BackHandler(enabled = state.selected.isNotEmpty() && state.overlay == null) { vm.clearSelection() }
+    BackHandler(enabled = state.selected.isEmpty() && state.overlay == null && state.tab == Tab.Folders && state.openFolder != null) { vm.openFolder(null) }
+    BackHandler(enabled = state.selected.isEmpty() && state.overlay == null && state.tab != Tab.Library && state.openFolder == null) { vm.setTab(Tab.Library) }
 
     val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val topInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    val scrim by animateFloatAsState(if (menuOpen) 0.32f else 0f, tween(220), label = "scrim")
-    val plusTurn = rememberPlusTurn(menuOpen)
+    val dockReserve = navInset + DockHeight + DockBottomGap + 10.dp
+    val plusTurn = rememberPlusTurn(plusOpen)
 
     CompositionLocalProvider(LocalThumbs provides vm.thumbs) {
         Box(Modifier.fillMaxSize().background(HColors.Background)) {
@@ -192,85 +217,64 @@ fun HPdfApp(vm: MainViewModel) {
                         transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(140)) },
                         label = "tabs",
                     ) { tab ->
+                        val pad = dockReserve + 12.dp
                         when (tab) {
-                            Tab.Library -> LibraryScreen("Library", libraryDocs(state), state, true, vm::setFilter, actions, { openPdfs.launch(pdfMime) }, Modifier.fillMaxSize())
-                            Tab.Recent -> LibraryScreen("Recent", recentDocs(state), state, false, vm::setFilter, actions, { openPdfs.launch(pdfMime) }, Modifier.fillMaxSize())
+                            Tab.Library -> LibraryScreen(false, libraryDocs(state), state, vm::setFilter, vm::setSort, vm::setListView, vm::clearHistory, actions, { openOne.launch(pdfMime) }, pad, Modifier.fillMaxSize())
+                            Tab.Recent -> LibraryScreen(true, recentDocs(state), state, vm::setFilter, vm::setSort, vm::setListView, vm::clearHistory, actions, { openOne.launch(pdfMime) }, pad, Modifier.fillMaxSize())
                             Tab.Folders -> FolderScreen(
                                 state, actions,
-                                onAddFolder = { pickFolder.launch(null) },
+                                onImportFolder = { pickFolder.launch(null) },
+                                onCreateFolder = { dialogs.tool = ToolDialog.NewFolder },
                                 onOpenFolder = { vm.openFolder(it) },
                                 onRefresh = { vm.refreshFolder(it) },
+                                onRename = { dialogs.tool = ToolDialog.RenameFolder(it) },
                                 onRemove = { vm.removeFolder(it) },
-                                onAddPdf = { openPdfs.launch(pdfMime) },
-                                modifier = Modifier.fillMaxSize(),
+                                onSort = vm::setSort, onListView = vm::setListView,
+                                bottomPadding = pad, modifier = Modifier.fillMaxSize(),
+                            )
+                            Tab.Search -> SearchScreen(
+                                state, actions, vm::setQuery,
+                                onOpenFolder = { vm.setTab(Tab.Folders); vm.openFolder(it) },
+                                dockReserve = dockReserve, modifier = Modifier.fillMaxSize(),
                             )
                         }
                     }
-                    // Dimming sits in the backdrop so the glass blurs the dimmed content (like the reference).
-                    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = scrim)))
                 },
                 glass = { backdrop ->
-                    if (menuOpen) {
-                        Box(
-                            Modifier.fillMaxSize().clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { menuOpen = false }
-                        )
-                    }
-
-                    // Top-right round button (opens the same action menu)
+                    val selecting = state.selected.isNotEmpty()
                     AnimatedVisibility(
-                        visible = state.selected.isEmpty(),
-                        modifier = Modifier.align(Alignment.TopEnd).padding(end = 18.dp, top = (topInset - 18.dp).coerceAtLeast(8.dp)),
-                        enter = fadeIn(), exit = fadeOut(),
+                        visible = !selecting, modifier = Modifier.align(Alignment.BottomCenter),
+                        enter = fadeIn() + slideInVertically { it }, exit = fadeOut() + slideOutVertically { it },
                     ) {
-                        GlassCircleButton(
-                            backdrop, onClick = { menuOpen = !menuOpen }, colors = colors,
-                            modifier = Modifier.pressScale().border(1.dp, Color(0x2E000000), CircleShape), size = 46,
-                        ) { DrawableIcon(R.drawable.ic_more_vert, colors.onSurface, Modifier.size(24.dp)) }
-                    }
-
-                    // Multi-select action bar
-                    AnimatedVisibility(
-                        visible = state.selected.isNotEmpty(),
-                        modifier = Modifier.align(Alignment.TopCenter).padding(top = topInset + 8.dp, start = 14.dp, end = 14.dp),
-                        enter = fadeIn(), exit = fadeOut(),
-                    ) {
-                        val sel = state.selectedDocs()
-                        GlassPill(backdrop, colors, Modifier.fillMaxWidth().height(56.dp), RoundedCornerShape(28.dp)) {
-                            Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                SelIcon(R.drawable.ic_close) { vm.clearSelection() }
-                                Text("${state.selected.size} selected", fontSize = 16.sp, fontWeight = FontWeight.Medium, color = HColors.Ink, modifier = Modifier.weight(1f).padding(start = 4.dp))
-                                SelIcon(R.drawable.ic_bookmark_outline) { vm.toggleBookmark(sel) }
-                                SelIcon(R.drawable.ic_share) { runCatching { ctx.startActivity(Intent.createChooser(vm.files.shareIntent(sel), null)) } }
-                                if (sel.size >= 2) SelIcon(R.drawable.ic_merge) { vm.merge(sel); vm.clearSelection() }
-                                else if (sel.size == 1) SelIcon(R.drawable.ic_edit) { dialogs.rename = sel[0] }
-                                SelIcon(R.drawable.ic_delete) { dialogs.delete = sel }
-                            }
+                        Box(Modifier.fillMaxSize()) {
+                            BottomGlassNavigation(
+                                backdrop = backdrop, colors = colors, selectedIndex = state.tab.ordinal,
+                                onSelect = { plusOpen = false; vm.setTab(Tab.entries[it]) },
+                                onPlus = { plusOpen = true }, plusTurn = plusTurn,
+                            )
                         }
                     }
-
-                    BottomGlassNavigation(
-                        backdrop = backdrop, colors = colors,
-                        selectedIndex = state.tab.ordinal,
-                        onSelect = { menuOpen = false; vm.setTab(Tab.entries[it]) },
-                        onSearch = { menuOpen = false; vm.openSearch() },
-                    )
-
-                    GlassPopupMenu(
-                        visible = menuOpen, backdrop = backdrop, entries = menuEntries, colors = colors,
-                        onDismiss = { menuOpen = false },
-                        modifier = Modifier.align(Alignment.BottomEnd).padding(end = 22.dp, bottom = navInset + 101.dp + 64.dp + 15.dp),
-                        maxHeight = 470, textSizeSp = 19f, iconSizeDp = 24, itemVerticalPaddingDp = 13, iconTextGapDp = 16, tintAlpha = 0.8f,
-                    )
-
-                    GlassCircleButton(
-                        backdrop, onClick = { menuOpen = !menuOpen }, colors = colors,
-                        modifier = Modifier.align(Alignment.BottomEnd).padding(end = 22.dp, bottom = navInset + 101.dp).pressScale(),
-                        size = 64, tinted = true,
-                    ) { DrawableIcon(R.drawable.ic_add, Color.White, Modifier.size(30.dp).graphicsLayer { rotationZ = plusTurn }) }
+                    AnimatedVisibility(
+                        visible = selecting, modifier = Modifier.align(Alignment.BottomCenter),
+                        enter = fadeIn() + slideInVertically { it }, exit = fadeOut() + slideOutVertically { it },
+                    ) {
+                        Box(Modifier.fillMaxSize()) {
+                            val sel = state.selectedDocs()
+                            SelectionBar(
+                                backdrop, colors, state.selected.size,
+                                onClear = { vm.clearSelection() },
+                                onBookmark = { vm.toggleBookmark(sel) },
+                                onShare = { runCatching { ctx.startActivity(Intent.createChooser(vm.files.shareIntent(sel), null)) } },
+                                onMove = { dialogs.tool = ToolDialog.Move(sel) },
+                                onMerge = if (sel.size >= 2) ({ vm.merge(sel); vm.clearSelection() }) else null,
+                                onDelete = { dialogs.delete = sel },
+                            )
+                        }
+                    }
                 },
             )
 
-            // ---- full screen overlays (viewer, page picker, search) -----------------------------
+            // ---- full screen overlays (viewer, page picker) -------------------------------------
             AnimatedContent(
                 targetState = state.overlay,
                 transitionSpec = {
@@ -285,25 +289,27 @@ fun HPdfApp(vm: MainViewModel) {
                         doc = ov.doc, vm = vm,
                         bookmarked = state.docs.firstOrNull { it.uri == ov.doc.uri }?.bookmarked == true,
                         onBack = { vm.closeOverlay() },
+                        onInfo = { dialogs.info = ov.doc },
+                        onPrint = { proceed(PdfOp.Print, ov.doc) },
                     )
                     is Overlay.PageSelect -> PageSelectScreen(ov.op, ov.doc, vm) { vm.closeOverlay() }
-                    Overlay.Search -> SearchScreen(state, actions, vm::setSort) { vm.closeOverlay() }
                     null -> Box(Modifier.size(0.dp))
                 }
             }
 
+            if (plusOpen) PlusSheet(plusItems) { plusOpen = false }
+            if (toolsOpen) ToolsSheet(toolsTarget?.title, { op -> startOp(op, toolsTarget) }) { toolsOpen = false }
+
             state.busy?.let { BusyOverlay(it, state.busyProgress) }
             HPdfDialogs(state, dialogs, vm)
+            ToolDialogs(
+                dialogs, state, vm,
+                onScanMore = { dialogs.tool = null; launchScan() },
+                onScanFinish = { val p = scanPages; scanPages = emptyList(); dialogs.tool = null; vm.imagesToPdf(p) },
+                onScanDiscard = { scanPages = emptyList(); dialogs.tool = null },
+            )
 
-            SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 100.dp))
+            SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 92.dp))
         }
     }
-}
-
-@Composable
-private fun SelIcon(res: Int, onClick: () -> Unit) {
-    Box(
-        Modifier.size(44.dp).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) { VIcon(res, HColors.Ink) }
 }

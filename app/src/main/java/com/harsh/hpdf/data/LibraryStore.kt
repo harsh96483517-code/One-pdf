@@ -10,6 +10,7 @@ class LibrarySnapshot(
     val folders: List<LibraryFolder>,
     val sort: SortMode,
     val ascending: Boolean,
+    val listView: Boolean = false,
 )
 
 /** Persists document URIs + metadata (bookmarks, progress, folders, sort) as one JSON file. */
@@ -45,6 +46,7 @@ class LibraryStore(context: Context) {
                 },
                 sort = runCatching { SortMode.valueOf(root.optString("sort", "Date")) }.getOrDefault(SortMode.Date),
                 ascending = root.optBoolean("ascending", false),
+                listView = root.optBoolean("listView", false),
             )
         } catch (e: Exception) {
             LibrarySnapshot(emptyList(), emptyList(), SortMode.Date, false)
@@ -56,6 +58,7 @@ class LibraryStore(context: Context) {
         val root = JSONObject()
         root.put("sort", s.sort.name)
         root.put("ascending", s.ascending)
+        root.put("listView", s.listView)
         root.put("docs", JSONArray().apply {
             s.docs.forEach { d ->
                 put(JSONObject().apply {

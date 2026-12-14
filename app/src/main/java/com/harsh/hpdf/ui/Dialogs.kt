@@ -42,6 +42,7 @@ class DialogState {
     var delete by mutableStateOf<List<PdfDoc>>(emptyList())
     var info by mutableStateOf<PdfDoc?>(null)
     var protect by mutableStateOf<PdfDoc?>(null)
+    var tool by mutableStateOf<ToolDialog?>(null)
 }
 
 @Composable
@@ -145,7 +146,7 @@ fun BusyOverlay(text: String, progress: Float?) {
         contentAlignment = Alignment.Center,
     ) {
         Column(
-            Modifier.background(Color.White, RoundedCornerShape(24.dp)).padding(horizontal = 32.dp, vertical = 26.dp),
+            Modifier.background(HColors.Card, RoundedCornerShape(24.dp)).padding(horizontal = 32.dp, vertical = 26.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             if (progress != null) LinearProgressIndicator(progress = { progress }, Modifier.width(180.dp))

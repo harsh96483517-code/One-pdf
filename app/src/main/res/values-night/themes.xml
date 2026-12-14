@@ -1,0 +1,16 @@
+<resources>
+    <style name="Theme.HPdf" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">#5B8DEF</item>
+        <item name="colorOnPrimary">#0B0B0D</item>
+        <item name="colorSurface">#1A1A1E</item>
+        <item name="colorOnSurface">#F2F2F5</item>
+        <item name="colorOutlineVariant">#3A3A40</item>
+        <item name="colorSecondaryContainer">#2A2C3A</item>
+        <item name="android:windowBackground">@color/hpdf_background</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:enforceNavigationBarContrast">false</item>
+    </style>
+</resources>

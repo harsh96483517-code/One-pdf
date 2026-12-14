@@ -5,7 +5,10 @@ enum class SortMode { Name, Date, Size }
 /** Order matches the toolbar icons: folder, bookmark outline, book, pause, check, block. */
 enum class FilterMode { All, Bookmarked, Opened, InProgress, Finished, Unread }
 
-enum class PdfOp { Extract, DeletePages, Reverse, Merge, Protect, ExportPng, ExportJpeg }
+enum class PdfOp {
+    Extract, DeletePages, Reverse, Merge, Protect, ExportPng, ExportJpeg,
+    Rotate, Reorder, Split, Compress, Unlock, Watermark, PageNumbers, Sign, FillForm, Duplicate, Print,
+}
 
 data class PdfDoc(
     val uri: String,
@@ -24,7 +27,11 @@ data class PdfDoc(
     val inProgress: Boolean get() = lastOpened > 0 && lastPage > 0 && !finished
 }
 
-data class LibraryFolder(val uri: String, val name: String)
+/** [uri] is a SAF tree for imported folders, or "hpdf:<id>" for folders created inside the app. */
+data class LibraryFolder(val uri: String, val name: String) {
+    val isVirtual: Boolean get() = uri.startsWith(VIRTUAL_PREFIX)
+    companion object { const val VIRTUAL_PREFIX = "hpdf:" }
+}
 
 fun PdfDoc.matches(filter: FilterMode): Boolean = when (filter) {
     FilterMode.All -> true

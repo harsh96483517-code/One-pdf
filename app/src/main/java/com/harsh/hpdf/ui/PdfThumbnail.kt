@@ -26,11 +26,11 @@ import androidx.compose.ui.unit.dp
 import com.harsh.hpdf.R
 import com.harsh.hpdf.data.PdfDoc
 
-private val ThumbShape = RoundedCornerShape(22.dp)
 
 /** Rounded 3:4 card with a REAL render of page 1 (cached by uri + size + modified date). */
 @Composable
-fun PdfThumbnail(doc: PdfDoc, selected: Boolean, modifier: Modifier = Modifier) {
+fun PdfThumbnail(doc: PdfDoc, selected: Boolean, modifier: Modifier = Modifier, radius: androidx.compose.ui.unit.Dp = 18.dp) {
+    val ThumbShape = RoundedCornerShape(radius)
     val repo = LocalThumbs.current
     val state by produceState<ThumbState>(ThumbState.Loading, doc.uri, doc.modified, doc.size) {
         val bmp = repo.load(doc)
@@ -39,7 +39,7 @@ fun PdfThumbnail(doc: PdfDoc, selected: Boolean, modifier: Modifier = Modifier) 
     Box(
         modifier
             .aspectRatio(0.75f)
-            .shadow(5.dp, ThumbShape, clip = false, ambientColor = Color(0x1F000000), spotColor = Color(0x33000000))
+            .shadow(if (HColors.dark) 0.dp else 4.dp, ThumbShape, clip = false, ambientColor = Color(0x1F000000), spotColor = Color(0x2A000000))
             .clip(ThumbShape)
             .background(Color.White)
             .border(1.dp, HColors.ThumbBorder, ThumbShape),

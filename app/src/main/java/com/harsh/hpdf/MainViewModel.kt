@@ -14,6 +14,7 @@ import com.harsh.hpdf.data.PdfOp
 import com.harsh.hpdf.data.SortMode
 import com.harsh.hpdf.pdf.PasswordRequiredException
 import com.harsh.hpdf.pdf.PdfProcessor
+import java.util.UUID
 import com.harsh.hpdf.pdf.ThumbnailRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -26,13 +27,12 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-enum class Tab { Recent, Library, Folders }
+enum class Tab { Recent, Library, Folders, Search }
 
 sealed interface Overlay {
     val key: String
     data class Viewer(val doc: PdfDoc) : Overlay { override val key get() = "viewer:${doc.uri}" }
     data class PageSelect(val op: PdfOp, val doc: PdfDoc) : Overlay { override val key get() = "pages:${op.name}:${doc.uri}" }
-    data object Search : Overlay { override val key get() = "search" }
 }
 
 class PasswordRequest(val uri: String, val wrong: Boolean, val retry: () -> Unit)
@@ -52,6 +52,8 @@ data class UiState(
     val busyProgress: Float? = null,
     val overlay: Overlay? = null,
     val passwordRequest: PasswordRequest? = null,
+    val listView: Boolean = false,
+    val query: String = "",
 )
 
 fun UiState.selectedDocs(): List<PdfDoc> {
@@ -82,13 +84,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.IO) {
             for (u in saveRequests) {
                 val s = _state.value
-                runCatching { store.save(LibrarySnapshot(s.docs, s.folders, s.sort, s.ascending)) }
+                runCatching { store.save(LibrarySnapshot(s.docs, s.folders, s.sort, s.ascending, s.listView)) }
             }
         }
         viewModelScope.launch {
             val snap = withContext(Dispatchers.IO) { store.load() }
-            _state.update { it.copy(docs = snap.docs, folders = snap.folders, sort = snap.sort, ascending = snap.ascending, loading = false) }
-            snap.folders.forEach { refreshFolder(it.uri) }
+            _state.update { it.copy(docs = snap.docs, folders = snap.folders, sort = snap.sort, ascending = snap.ascending, listView = snap.listView, loading = false) }
+            snap.folders.filterNot { it.isVirtual }.forEach { refreshFolder(it.uri) }
         }
     }
 
@@ -104,7 +106,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         persist()
     }
     fun openFolder(uri: String?) = _state.update { it.copy(openFolder = uri, selected = emptyList()) }
-    fun openSearch() = _state.update { it.copy(overlay = Overlay.Search) }
+    fun setQuery(q: String) = _state.update { it.copy(query = q) }
+    fun setListView(list: Boolean) { _state.update { it.copy(listView = list) }; persist() }
     fun closeOverlay() = _state.update { it.copy(overlay = null) }
     fun openViewer(doc: PdfDoc) = _state.update { it.copy(overlay = Overlay.Viewer(doc)) }
     fun openPageSelect(op: PdfOp, doc: PdfDoc) = _state.update { it.copy(overlay = Overlay.PageSelect(op, doc)) }
@@ -115,7 +118,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun openExternal(uri: Uri) {
         viewModelScope.launch {
             val existing = _state.value.docs.firstOrNull { it.uri == uri.toString() }
-            val doc = existing ?: withContext(Dispatchers.IO) { files.readMeta(uri) } ?: PdfDoc(uri.toString(), "document.pdf")
+            val doc = existing ?: withContext(Dispatchers.IO) { files.persist(uri); files.readMeta(uri) } ?: PdfDoc(uri.toString(), "document.pdf")
             openViewer(doc)
         }
     }
@@ -151,8 +154,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         message(if (target) "Bookmarked" else "Bookmark removed")
     }
 
-    fun markOpened(doc: PdfDoc, pageCount: Int) =
-        mutateDocs { l -> l.map { if (it.uri == doc.uri) it.copy(lastOpened = System.currentTimeMillis(), pageCount = pageCount) else it } }
+    fun markOpened(doc: PdfDoc, pageCount: Int) {
+        val now = System.currentTimeMillis()
+        mutateDocs { l ->
+            if (l.any { it.uri == doc.uri }) l.map { if (it.uri == doc.uri) it.copy(lastOpened = now, pageCount = pageCount) else it }
+            else l + doc.copy(lastOpened = now, pageCount = pageCount, added = now)
+        }
+    }
+
+    fun clearHistory() { mutateDocs { l -> l.map { it.copy(lastOpened = 0L) } }; message("Recent history cleared") }
+
+    fun lastPageOf(uri: String): Int? = _state.value.docs.firstOrNull { it.uri == uri }?.lastPage
 
     fun saveProgress(uri: String, page: Int, count: Int) =
         mutateDocs { l -> l.map { if (it.uri == uri) it.copy(lastPage = page, pageCount = count) else it } }
@@ -198,20 +210,58 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun removeFolder(tree: String) {
-        _state.update { it.copy(folders = it.folders.filterNot { f -> f.uri == tree }, docs = it.docs.filterNot { d -> d.folderUri == tree }, openFolder = null) }
+    /** A folder that only exists inside the app: PDFs are assigned to it (the files themselves are not moved). */
+    fun createFolder(name: String) {
+        val n = name.trim()
+        if (n.isEmpty()) return
+        if (_state.value.folders.any { it.name.equals(n, ignoreCase = true) }) { message("A folder named \"$n\" already exists"); return }
+        _state.update { it.copy(folders = it.folders + LibraryFolder(LibraryFolder.VIRTUAL_PREFIX + UUID.randomUUID(), n)) }
         persist()
-        files.release(Uri.parse(tree))
+        message("Folder \"$n\" created")
+    }
+
+    /** Renames the folder as shown in H PDF (the folder on your storage keeps its name). */
+    fun renameFolder(uri: String, name: String) {
+        val n = name.trim()
+        if (n.isEmpty()) return
+        _state.update { s -> s.copy(folders = s.folders.map { if (it.uri == uri) it.copy(name = n) else it }) }
+        persist()
+    }
+
+    fun moveDocs(docs: List<PdfDoc>, folderUri: String?) {
+        val uris = docs.map { it.uri }.toSet()
+        mutateDocs { l -> l.map { if (it.uri in uris) it.copy(folderUri = folderUri) else it } }
+        clearSelection()
+        message(if (folderUri == null) "Removed from folder" else "Moved ${docs.size} PDF${if (docs.size == 1) "" else "s"}")
+    }
+
+    fun removeFolder(tree: String) {
+        val virtual = tree.startsWith(LibraryFolder.VIRTUAL_PREFIX)
+        _state.update {
+            it.copy(
+                folders = it.folders.filterNot { f -> f.uri == tree },
+                docs = if (virtual) it.docs.map { d -> if (d.folderUri == tree) d.copy(folderUri = null) else d } else it.docs.filterNot { d -> d.folderUri == tree },
+                openFolder = null,
+            )
+        }
+        persist()
+        if (!virtual) files.release(Uri.parse(tree))
     }
 
     fun refreshFolder(tree: String) {
+        if (tree.startsWith(LibraryFolder.VIRTUAL_PREFIX)) return
         viewModelScope.launch {
             _state.update { it.copy(scanning = it.scanning + 1) }
             try {
                 val scanned = withContext(Dispatchers.IO) { files.scanFolder(Uri.parse(tree)) }
                 mutateDocs { cur ->
                     val old = cur.associateBy { it.uri }
-                    val merged = scanned.map { n -> old[n.uri]?.copy(name = n.name, size = n.size, modified = n.modified, folderUri = tree) ?: n }
+                    val merged = scanned.map { n ->
+                        old[n.uri]?.let { o ->
+                            val keepVirtual = o.folderUri?.startsWith(LibraryFolder.VIRTUAL_PREFIX) == true
+                            o.copy(name = n.name, size = n.size, modified = n.modified, folderUri = if (keepVirtual) o.folderUri else tree)
+                        } ?: n
+                    }
                     val keep = merged.map { it.uri }.toSet()
                     cur.filterNot { (it.folderUri == tree && it.uri !in keep) || it.uri in keep } + merged
                 }
@@ -248,6 +298,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 _state.update { it.copy(busy = null, busyProgress = null, passwordRequest = PasswordRequest(e.uri, processor.passwords.containsKey(e.uri), retry)) }
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: OutOfMemoryError) {
+                _state.update { it.copy(busy = null, busyProgress = null) }
+                message("Not enough memory to process this file")
             } catch (e: Throwable) {
                 _state.update { it.copy(busy = null, busyProgress = null) }
                 message("Failed: ${e.message ?: e.javaClass.simpleName}")
@@ -282,5 +335,69 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun imagesToPdf(images: List<Uri>): Unit = launchOp("Creating PDF...", { imagesToPdf(images) }) { progress ->
         OpOutcome("PDF created in Downloads/H PDF", listOf(processor.imagesToPdf(images, progress)))
+    }
+    fun rotate(doc: PdfDoc, spec: String, angle: Int): Unit = launchOp("Rotating pages...", { rotate(doc, spec, angle) }) {
+        OpOutcome("Saved rotated copy to Downloads/H PDF", listOf(processor.rotate(Uri.parse(doc.uri), doc.name, spec, angle)))
+    }
+
+    fun reorder(doc: PdfDoc, spec: String): Unit = launchOp("Reordering pages...", { reorder(doc, spec) }) {
+        OpOutcome("Saved reordered copy to Downloads/H PDF", listOf(processor.reorder(Uri.parse(doc.uri), doc.name, spec)))
+    }
+
+    fun split(doc: PdfDoc, every: Int): Unit = launchOp("Splitting PDF...", { split(doc, every) }) {
+        val out = processor.split(Uri.parse(doc.uri), doc.name, every)
+        OpOutcome("Created ${out.size} files in Downloads/H PDF", out)
+    }
+
+    fun compress(doc: PdfDoc, quality: Float, widthPx: Int): Unit = launchOp("Compressing...", { compress(doc, quality, widthPx) }) { progress ->
+        val out = processor.compress(Uri.parse(doc.uri), doc.name, quality, widthPx, progress)
+        OpOutcome("Compressed copy saved to Downloads/H PDF", listOf(out))
+    }
+
+    fun unlock(doc: PdfDoc): Unit = launchOp("Removing password...", { unlock(doc) }) {
+        OpOutcome("Saved a copy without password to Downloads/H PDF", listOf(processor.unlock(Uri.parse(doc.uri), doc.name)))
+    }
+
+    fun watermark(doc: PdfDoc, text: String, opacity: Float): Unit = launchOp("Adding watermark...", { watermark(doc, text, opacity) }) {
+        OpOutcome("Saved watermarked copy to Downloads/H PDF", listOf(processor.watermark(Uri.parse(doc.uri), doc.name, text, opacity)))
+    }
+
+    fun pageNumbers(doc: PdfDoc, position: Int, withTotal: Boolean, startAt: Int): Unit = launchOp("Adding page numbers...", { pageNumbers(doc, position, withTotal, startAt) }) {
+        OpOutcome("Saved numbered copy to Downloads/H PDF", listOf(processor.pageNumbers(Uri.parse(doc.uri), doc.name, position, withTotal, startAt)))
+    }
+
+    fun sign(doc: PdfDoc, pageIndex: Int, signature: android.graphics.Bitmap, position: Int): Unit = launchOp("Signing...", { sign(doc, pageIndex, signature, position) }) {
+        OpOutcome("Saved signed copy to Downloads/H PDF", listOf(processor.sign(Uri.parse(doc.uri), doc.name, pageIndex, signature, position)))
+    }
+
+    fun duplicate(doc: PdfDoc): Unit = launchOp("Duplicating...", { duplicate(doc) }) {
+        OpOutcome("Copy saved to Downloads/H PDF", listOf(processor.duplicate(Uri.parse(doc.uri), doc.name)))
+    }
+
+    fun textToPdf(title: String, body: String): Unit = launchOp("Creating PDF...", { textToPdf(title, body) }) {
+        OpOutcome("PDF created in Downloads/H PDF", listOf(processor.textToPdf(title, body)))
+    }
+
+    fun fillForm(doc: PdfDoc, values: Map<String, String>): Unit = launchOp("Saving form...", { fillForm(doc, values) }) {
+        val (uri, failed) = processor.fillForm(Uri.parse(doc.uri), doc.name, values)
+        OpOutcome(if (failed > 0) "Saved. $failed field(s) could not be filled" else "Filled form saved to Downloads/H PDF", listOf(uri))
+    }
+
+    fun loadForm(doc: PdfDoc, onLoaded: (List<PdfProcessor.FormField>) -> Unit) {
+        viewModelScope.launch {
+            _state.update { it.copy(busy = "Reading form...", busyProgress = null) }
+            try {
+                val fields = processor.formFields(Uri.parse(doc.uri))
+                _state.update { it.copy(busy = null) }
+                if (fields.isEmpty()) message("This PDF has no fillable form fields") else onLoaded(fields)
+            } catch (e: PasswordRequiredException) {
+                _state.update { it.copy(busy = null, passwordRequest = PasswordRequest(e.uri, processor.passwords.containsKey(e.uri)) { loadForm(doc, onLoaded) }) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                _state.update { it.copy(busy = null) }
+                message("Could not read the form: ${e.message ?: e.javaClass.simpleName}")
+            }
+        }
     }
 }
